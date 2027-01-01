@@ -20,3 +20,6 @@ windows = { version = "0.62", features = [
 strip = true
 lto = true
 codegen-units = 1
+
+[build-dependencies]
+embed-resource = "3"
