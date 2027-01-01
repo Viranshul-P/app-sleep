@@ -54,7 +54,8 @@ Nothing was lost in our tests, but save your work before you rely on an early ve
 Windows wakes every app by itself.
 
 **What about downloads?**
-An app that downloads stays awake. Very slow downloads, below about 60 KB per second, can be missed.
+App Sleep keeps apps awake when it sees high or sustained I/O activity. Process counters also include file activity,
+so some background tasks may keep an app awake and some downloads may still be missed.
 
 **Which Windows do I need?**
 Windows 11.

@@ -26,7 +26,8 @@ from processes import role
 from hidden import App, u, windows
 from page import Page, targets, until
 
-SLEEPER = os.environ.get("APP_SLEEP") or os.path.join(os.path.dirname(__file__), "..", "target", "debug", "app-sleep.exe")
+BUILD = os.environ.get("CARGO_TARGET_DIR") or os.path.join(os.path.dirname(__file__), "..", "target")
+SLEEPER = os.environ.get("APP_SLEEP") or os.path.join(BUILD, "debug", "app-sleep.exe")
 BROWSERS = {"chrome": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
             "edge": r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"}
 MINIMIZE, RESTORE = 6, 9
@@ -69,8 +70,11 @@ def reason(first):
     """What app-sleep says about the copy."""
     out = os.path.join(tempfile.gettempdir(), f"appsleep_status_{first}.txt")
     asked = App(["cmd", "/c", os.path.abspath(SLEEPER), "--status", "--only", str(first), ">", out, "2>&1"])
-    time.sleep(2)
-    asked.close()
+    try:
+        # Status samples activity over several polling intervals.
+        until(lambda: not asked.pids(), 45)
+    finally:
+        asked.close()
     with open(out) as f:
         text = f.read().strip()
     os.remove(out)

@@ -23,10 +23,9 @@ struct Open {
     pids: Vec<u32>,
     facts: Facts,
     used: Instant,
-    /// When it last used the internet, as far as we have seen.
-    busy: Option<Instant>,
-    moved: (Instant, u64),
+    activity: rules::Activity,
     network: Option<u32>,
+    monitored: Vec<(u32, u64)>,
     asleep: Option<Asleep>,
 }
 
@@ -103,7 +102,7 @@ impl Engine {
             if any(&windows.in_view) {
                 o.used = now;
             }
-            o.measure_internet(&pids, now);
+            o.measure_activity(&pids, now);
             o.facts = Facts {
                 allowed: app.sleep == Sleep::Yes,
                 has_window: any(&windows.openable),
@@ -112,7 +111,7 @@ impl Engine {
                 runs_others,
                 helpers: pids.iter().filter(|p| !windows.owners.contains(p)).count(),
                 unused: now - o.used,
-                quiet: o.busy.map_or(Duration::MAX, |t| now - t),
+                quiet: o.activity.quiet(now),
             };
             o.pids = pids;
             open.insert(id, o);
@@ -239,28 +238,41 @@ impl Open {
             pids: vec![],
             facts,
             used: now,
-            busy: None,
-            moved: (now, 0),
+            activity: rules::Activity::default(),
             network: None,
+            monitored: vec![],
             asleep: None,
         }
     }
 
-    /// Counts the bytes of the network helper, or of the whole app when it has none.
-    fn measure_internet(&mut self, pids: &[u32], now: Instant) {
+    /// Measures the network helper, or the whole app when it has none.
+    fn measure_activity(&mut self, pids: &[u32], now: Instant) {
         if self.network.is_none_or(|p| !pids.contains(&p)) && pids != self.pids {
             self.network = pids.iter().copied().find(|p| system::is_network_helper(*p));
-            self.moved.1 = u64::MAX;
         }
-        let bytes = match self.network {
-            Some(p) => system::bytes_moved(p),
-            None => pids.iter().map(|p| system::bytes_moved(*p)).sum(),
+        let mut monitored: Vec<_> = match self.network {
+            Some(p) => vec![p],
+            None => pids.to_vec(),
+        }
+        .into_iter()
+        .filter_map(|p| system::started(p).map(|start| (p, start)))
+        .collect();
+        monitored.sort_unstable();
+        if monitored != self.monitored {
+            self.activity.reset_samples();
+            self.monitored = monitored;
+        }
+        let counters = if self.monitored.is_empty() {
+            None
+        } else {
+            self.monitored.iter().try_fold(rules::Io::default(), |mut total, (pid, _)| {
+                let (read, write) = system::io_bytes(*pid)?;
+                total.read = total.read.checked_add(read)?;
+                total.write = total.write.checked_add(write)?;
+                Some(total)
+            })
         };
-        let seconds = (now - self.moved.0).as_secs_f64().max(0.1);
-        if bytes.saturating_sub(self.moved.1) as f64 / seconds > rules::BUSY_BYTES_PER_SECOND as f64 {
-            self.busy = Some(now);
-        }
-        self.moved = (now, bytes);
+        self.activity.observe(now, counters);
     }
 
     fn wake(&mut self) {

@@ -1,14 +1,77 @@
 //! When may an app sleep? Nothing here talks to Windows, so every rule can be tested.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long an app must be out of use before it may sleep.
 pub const UNUSED: Duration = Duration::from_secs(10 * 60);
-/// How long its internet use must have been low.
+/// How long it must have been quiet since the last busy sample.
 pub const QUIET: Duration = Duration::from_secs(60);
-/// More than this counts as downloading. An idle Chrome with three sites used about 40 KB/s, a slow download 138 KB/s.
-// shortcut: a download slower than this is missed, use per-connection counters if someone reports it
+/// A single interval above this rate also counts as busy.
 pub const BUSY_BYTES_PER_SECOND: u64 = 60 * 1024;
+
+/// Number of consecutive polling intervals with I/O that suggest a sustained transfer.
+const SUSTAINED_INTERVALS: usize = 4;
+
+/// Cumulative process read and write counters. These also include non-network I/O.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Io {
+    pub read: u64,
+    pub write: u64,
+}
+
+/// Tracks activity between samples from the same set of processes.
+#[derive(Default)]
+pub struct Activity {
+    previous: Option<(Instant, Io)>,
+    samples: usize,
+    active: usize,
+    busy: Option<Instant>,
+}
+
+impl Activity {
+    /// A missing sample or a changed process set breaks the streak.
+    pub fn observe(&mut self, now: Instant, counters: Option<Io>) {
+        let previous = self.previous;
+        self.previous = counters.map(|io| (now, io));
+        let Some(((then, before), after)) = previous.zip(counters) else {
+            self.samples = 0;
+            self.active = 0;
+            return;
+        };
+        let Some((read, write)) = after.read.checked_sub(before.read).zip(after.write.checked_sub(before.write)) else {
+            self.samples = 0;
+            self.active = 0;
+            return;
+        };
+        let elapsed = now.saturating_duration_since(then).as_secs_f64();
+        if elapsed == 0.0 {
+            self.samples = 0;
+            self.active = 0;
+            return;
+        }
+        let bytes = read.saturating_add(write);
+        self.samples = (self.samples + 1).min(SUSTAINED_INTERVALS);
+        self.active = if bytes > 0 { (self.active + 1).min(SUSTAINED_INTERVALS) } else { 0 };
+        if bytes as f64 / elapsed > BUSY_BYTES_PER_SECOND as f64 || self.active >= SUSTAINED_INTERVALS {
+            self.busy = Some(now);
+        }
+    }
+
+    /// Start a new baseline when the monitored process changes.
+    pub fn reset_samples(&mut self) {
+        self.previous = None;
+        self.samples = 0;
+        self.active = 0;
+    }
+
+    pub fn quiet(&self, now: Instant) -> Duration {
+        // Protect a new transfer while we collect enough samples to recognize it.
+        if self.samples < SUSTAINED_INTERVALS || (self.active > 0 && self.active < SUSTAINED_INTERVALS) {
+            return Duration::ZERO;
+        }
+        self.busy.map_or(Duration::MAX, |t| now.saturating_duration_since(t))
+    }
+}
 
 /// What we know about one open app.
 #[derive(Debug, Clone)]
@@ -38,7 +101,7 @@ impl Facts {
             (self.in_view, "awake, on screen"),
             (self.sound, "awake, using sound or the microphone"),
             (self.runs_others, "awake, running another program"),
-            (self.quiet < QUIET, "awake, using the internet"),
+            (self.quiet < QUIET, "awake, checking or using I/O"),
             (self.helpers == 0, "awake, nothing in it can sleep"),
         ]
         .into_iter()
@@ -62,6 +125,63 @@ pub fn next_to_sleep<K: Copy>(apps: &[(K, Facts)], unused: Duration) -> Option<K
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn io(read: u64, write: u64) -> Option<Io> {
+        Some(Io { read, write })
+    }
+
+    #[test]
+    fn a_slow_transfer_is_protected_until_it_goes_quiet() {
+        let start = Instant::now();
+        let mut activity = Activity::default();
+        activity.observe(start, io(0, 0));
+        for i in 1..=6 {
+            let now = start + Duration::from_secs(i * 5);
+            activity.observe(now, io(0, i * 50 * 1024));
+            assert!(activity.quiet(now) < QUIET);
+        }
+        let stopped = start + Duration::from_secs(35);
+        activity.observe(stopped, io(0, 6 * 50 * 1024));
+        assert!(activity.quiet(stopped + QUIET) >= QUIET);
+    }
+
+    #[test]
+    fn short_background_bursts_do_not_refresh_busy() {
+        let start = Instant::now();
+        let mut activity = Activity::default();
+        for (i, bytes) in [0, 100, 200, 300, 300, 400, 400].into_iter().enumerate() {
+            let now = start + Duration::from_secs(i as u64 * 5);
+            activity.observe(now, io(bytes, 0));
+        }
+        assert_eq!(activity.quiet(start + Duration::from_secs(30)), Duration::MAX);
+    }
+
+    #[test]
+    fn missing_reset_or_changed_counters_break_the_streak() {
+        let start = Instant::now();
+        let mut activity = Activity::default();
+        activity.observe(start, io(0, 0));
+        activity.observe(start + Duration::from_secs(5), io(100, 100));
+        activity.observe(start + Duration::from_secs(10), io(200, 200));
+        activity.observe(start + Duration::from_secs(15), io(1, 1));
+        activity.observe(start + Duration::from_secs(20), io(2, 2));
+        activity.observe(start + Duration::from_secs(25), None);
+        activity.observe(start + Duration::from_secs(30), io(500, 500));
+        activity.reset_samples();
+        activity.observe(start + Duration::from_secs(35), io(1000, 1000));
+        assert_eq!(activity.quiet(start + Duration::from_secs(35)), Duration::ZERO);
+    }
+
+    #[test]
+    fn fast_transfers_still_count_immediately() {
+        let start = Instant::now();
+        let mut activity = Activity::default();
+        activity.observe(start, io(0, 0));
+        let now = start + Duration::from_secs(5);
+        activity.observe(now, io(400 * 1024, 0));
+        activity.observe(now + Duration::from_secs(5), io(400 * 1024, 0));
+        assert!(activity.quiet(now + Duration::from_secs(5)) < QUIET);
+    }
 
     fn idle(minutes: u64) -> Facts {
         let t = Duration::from_secs(minutes * 60);
