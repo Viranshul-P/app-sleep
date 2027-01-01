@@ -129,7 +129,6 @@ fn run(options: Options, status: bool, test: Option<String>) -> Result<()> {
         )?;
         WINDOW.with(|w| *w.borrow_mut() = Some(hwnd));
         add_icon(hwnd);
-        update_tip(hwnd);
         // Restoring a minimized window and switching to a window both end in one of these two.
         for event in [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND] {
             _ = SetWinEventHook(event, event, None, Some(switched), 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -174,7 +173,6 @@ unsafe extern "system" fn window(hwnd: HWND, message: u32, wparam: WPARAM, lpara
         TRAY if matches!(lparam.0 as u32, WM_RBUTTONUP | WM_LBUTTONUP) => show_menu(hwnd),
         WM_ENDSESSION if wparam.0 != 0 => {
             engine(Engine::wake_all);
-            update_tip(hwnd);
         }
         WM_DESTROY => PostQuitMessage(0),
         // Explorer restarted and forgot every icon.
@@ -205,6 +203,9 @@ fn add_icon(hwnd: HWND) {
         i.hIcon = CreateIconFromResourceEx(moon, true, 0x30000, 32, 32, LR_DEFAULTCOLOR).unwrap_or_default();
         _ = Shell_NotifyIconW(NIM_ADD, &i);
     }
+    // Explorer may have restarted and forgotten the tooltip; force a refresh.
+    LAST_TIP.with(|last| *last.borrow_mut() = None);
+    update_tip(hwnd);
 }
 
 fn notify(hwnd: HWND, text: &str) {
@@ -215,16 +216,20 @@ fn notify(hwnd: HWND, text: &str) {
     unsafe { _ = Shell_NotifyIconW(NIM_MODIFY, &i) };
 }
 
+/// What the moon's hover text should say for this many asleep apps.
+fn asleep_tip(count: usize) -> String {
+    match count {
+        0 => "App Sleep".into(),
+        1 => "1 app asleep".into(),
+        n => format!("{n} apps asleep"),
+    }
+}
+
 /// Sets the hover text to say how many apps are asleep, only when it changes.
+/// Leaves the old text alone when the engine is busy and can't tell right now.
 fn update_tip(hwnd: HWND) {
-    let count = engine(|e| e.asleep()).unwrap_or(0);
-    let tip = if count == 0 {
-        "App Sleep".into()
-    } else if count == 1 {
-        "1 app asleep".into()
-    } else {
-        format!("{count} apps asleep")
-    };
+    let Some(count) = engine(|e| e.asleep()) else { return };
+    let tip = asleep_tip(count);
     LAST_TIP.with(|last| {
         if last.borrow().as_deref() == Some(tip.as_str()) {
             return;
@@ -295,6 +300,7 @@ unsafe fn show_menu(hwnd: HWND) {
         }
         _ => {}
     }
+    update_tip(hwnd);
 }
 
 #[cfg(test)]
@@ -310,5 +316,13 @@ mod tests {
         assert!(read("--unused").is_err());
         assert!(read("--test").is_err());
         assert!(read("--nonsense").is_err());
+    }
+
+    #[test]
+    fn asleep_tip_words() {
+        assert_eq!(asleep_tip(0), "App Sleep");
+        assert_eq!(asleep_tip(1), "1 app asleep");
+        assert_eq!(asleep_tip(2), "2 apps asleep");
+        assert_eq!(asleep_tip(10), "10 apps asleep");
     }
 }
