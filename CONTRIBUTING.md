@@ -13,6 +13,8 @@ To take a task, comment "I'll take this one" on it. If you get stuck, ask there.
 
 One app is one small file in [`apps/`](apps). It says whether the app is safe to sleep and what breaks.
 
+You need [`app-sleep.exe`](https://github.com/Viranshul-P/app-sleep/releases). Start it, and a moon appears next to the clock.
+
 **Save your work first.** The test freezes parts of the app for a minute.
 
 1. Open the app and do something you can check later: type half a sentence, scroll to a place, open a menu.

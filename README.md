@@ -13,7 +13,7 @@ Free. No account. It sends nothing anywhere.
 
 ## How it works
 
-1. Start `app-sleep.exe`. A moon appears next to the clock.
+1. [Download `app-sleep.exe`](https://github.com/Viranshul-P/app-sleep/releases) and start it. A moon appears next to the clock.
 2. Work as usual. When less than a fifth of your memory is free, the app you have not used for longest falls asleep. One at
    a time, and only after 10 minutes without use.
 3. Open the sleeping app. It wakes up.
@@ -59,12 +59,15 @@ An app that downloads stays awake. Very slow downloads, below about 60 KB per se
 **Which Windows do I need?**
 Windows 11.
 
+**Why does Windows warn me when I start it?**
+The file is not signed, so Windows does not know who made it. The code is all here, and you can [build it yourself](#build-it).
+
 **How do I remove it?**
 Click the moon, then **Quit**, and delete the file. It leaves nothing behind.
 
 ## Build it
 
-There is no download yet. With [Rust](https://rustup.rs) installed:
+You only need this to change the program. With [Rust](https://rustup.rs) installed:
 
 ```
 cargo build --release
@@ -78,7 +81,7 @@ The program is then in `target\release\app-sleep.exe`.
 - [Pick a starter task](https://github.com/Viranshul-P/app-sleep/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 - [Read how the code works](docs/code.md)
 
-**Taking part in Social Winter of Code?** We have applied for Season 7 and are waiting for an answer. Tasks with the [`SWoC27` label](https://github.com/Viranshul-P/app-sleep/issues?q=is%3Aissue+is%3Aopen+label%3ASWoC27+no%3Aassignee) are ready to take. SWOC counts pull requests merged from 1 January, so tell us if you want yours merged sooner.
+**Taking part in Social Winter of Code?** This project is part of SWOC Season 7. Tasks with the [`SWoC27` label](https://github.com/Viranshul-P/app-sleep/issues?q=is%3Aissue+is%3Aopen+label%3ASWoC27+no%3Aassignee) are ready to take. SWOC counts pull requests merged from 1 January, so tell us if you want yours merged sooner.
 
 ## Similar projects
 
