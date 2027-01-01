@@ -30,6 +30,8 @@ const FIRST_APP: usize = 100;
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+    static WINDOW: RefCell<Option<HWND>> = const { RefCell::new(None) };
+    static LAST_TIP: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` on the engine. Does nothing when the engine is already busy, which Windows can cause by calling us again.
@@ -125,15 +127,23 @@ fn run(options: Options, status: bool, test: Option<String>) -> Result<()> {
             Some(instance),
             None,
         )?;
+        WINDOW.with(|w| *w.borrow_mut() = Some(hwnd));
         add_icon(hwnd);
+        update_tip(hwnd);
         // Restoring a minimized window and switching to a window both end in one of these two.
         for event in [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND] {
             _ = SetWinEventHook(event, event, None, Some(switched), 0, 0, WINEVENT_OUTOFCONTEXT);
         }
         SetTimer(Some(hwnd), 1, EVERY_MS, None);
         match test {
-            Some(program) => println!("{}", engine(|e| e.try_app(&program)).unwrap_or_default()),
-            None => _ = engine(Engine::tick),
+            Some(program) => {
+                println!("{}", engine(|e| e.try_app(&program)).unwrap_or_default());
+                update_tip(hwnd);
+            }
+            None => {
+                _ = engine(Engine::tick);
+                update_tip(hwnd);
+            }
         }
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
@@ -148,16 +158,23 @@ fn run(options: Options, status: bool, test: Option<String>) -> Result<()> {
 
 unsafe extern "system" fn switched(_: HWINEVENTHOOK, _: u32, w: HWND, _: i32, _: i32, _: u32, _: u32) {
     engine(|e| e.wake_owner_of_window(system::owner(w)));
+    WINDOW.with(|win| {
+        if let Some(hwnd) = *win.borrow() {
+            update_tip(hwnd);
+        }
+    });
 }
 
 unsafe extern "system" fn window(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_TIMER => {
             engine(Engine::tick);
+            update_tip(hwnd);
         }
         TRAY if matches!(lparam.0 as u32, WM_RBUTTONUP | WM_LBUTTONUP) => show_menu(hwnd),
         WM_ENDSESSION if wparam.0 != 0 => {
             engine(Engine::wake_all);
+            update_tip(hwnd);
         }
         WM_DESTROY => PostQuitMessage(0),
         // Explorer restarted and forgot every icon.
@@ -198,6 +215,28 @@ fn notify(hwnd: HWND, text: &str) {
     unsafe { _ = Shell_NotifyIconW(NIM_MODIFY, &i) };
 }
 
+/// Sets the hover text to say how many apps are asleep, only when it changes.
+fn update_tip(hwnd: HWND) {
+    let count = engine(|e| e.asleep()).unwrap_or(0);
+    let tip = if count == 0 {
+        "App Sleep".into()
+    } else if count == 1 {
+        "1 app asleep".into()
+    } else {
+        format!("{count} apps asleep")
+    };
+    LAST_TIP.with(|last| {
+        if last.borrow().as_deref() == Some(tip.as_str()) {
+            return;
+        }
+        *last.borrow_mut() = Some(tip.clone());
+    });
+    let mut i = icon(hwnd);
+    i.uFlags = NIF_TIP;
+    put(&tip, &mut i.szTip);
+    unsafe { _ = Shell_NotifyIconW(NIM_MODIFY, &i) };
+}
+
 fn say(text: &str) {
     eprintln!("{text}");
     unsafe { MessageBoxW(None, &HSTRING::from(text), w!("App Sleep"), MB_OK | MB_ICONINFORMATION) };
@@ -210,6 +249,7 @@ unsafe fn show_menu(hwnd: HWND) {
     }) else {
         return;
     };
+    update_tip(hwnd);
     let (Ok(menu), Ok(tests)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
     // "&" would underline the next letter.
     let add = |to: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str| {

@@ -168,6 +168,11 @@ impl Engine {
         lines
     }
 
+    /// How many open apps are asleep right now.
+    pub fn asleep(&self) -> usize {
+        self.open.values().filter(|o| o.asleep.is_some()).count()
+    }
+
     /// Programs with a window that someone could try to sleep. Leaves out Windows' own programs and this one.
     pub fn can_try(&self) -> Vec<String> {
         let Ok(processes) = system::processes() else { return vec![] };
