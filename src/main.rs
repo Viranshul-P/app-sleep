@@ -92,6 +92,11 @@ fn run(options: Options, status: bool, test: Option<String>) -> Result<()> {
         let mut e = Engine::new(apps::load(), freezer, options);
         if status {
             e.look()?;
+            // A single sample cannot establish whether an app has been quiet.
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(EVERY_MS.into()));
+                e.look()?;
+            }
             println!("{}", e.lines().join("\n"));
             return Ok(());
         }

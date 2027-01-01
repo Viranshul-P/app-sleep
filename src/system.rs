@@ -75,13 +75,12 @@ pub fn path(pid: u32) -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..len as usize]))
 }
 
-/// All bytes a process has read and written so far, files and network together.
-pub fn bytes_moved(pid: u32) -> u64 {
+/// Cumulative read and write bytes, including file and network I/O.
+pub fn io_bytes(pid: u32) -> Option<(u64, u64)> {
     let mut io = IO_COUNTERS::default();
-    match open(pid, PROCESS_QUERY_LIMITED_INFORMATION) {
-        Ok(p) if unsafe { GetProcessIoCounters(p.0, &mut io) }.is_ok() => io.ReadTransferCount + io.WriteTransferCount,
-        _ => 0,
-    }
+    let p = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
+    unsafe { GetProcessIoCounters(p.0, &mut io).ok()? };
+    Some((io.ReadTransferCount, io.WriteTransferCount))
 }
 
 /// Memory only this process uses that is in RAM now, in bytes.
