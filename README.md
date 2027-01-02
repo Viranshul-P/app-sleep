@@ -37,6 +37,7 @@ Only apps on the list below can sleep. Windows' own programs never do.
 | VS Code | Nothing broke. It stays awake while a program runs in its terminal |
 | Google Chrome | Worked after waking. Notifications from websites, such as mail and web chat, wait until you open it |
 | Microsoft Edge | The same as Chrome |
+| Vivaldi | Worked after waking. A Gmail notification did not appear while it slept. Its own mail and calendar are not tested |
 
 **These stay awake on purpose:** WhatsApp, Discord, Microsoft Teams, Slack and Telegram. Asleep, they would miss messages
 and calls.
