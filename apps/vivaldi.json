@@ -1,0 +1,7 @@
+{
+  "name": "Vivaldi",
+  "exe": "vivaldi.exe",
+  "sleep": "yes",
+  "breaks": "Gmail website notifications did not appear while Vivaldi slept in one test. Vivaldi Mail and Calendar were not tested.",
+  "tested": "8.3.4191.69"
+}
